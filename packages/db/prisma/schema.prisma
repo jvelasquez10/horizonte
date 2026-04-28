@@ -1,0 +1,134 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // DATABASE_URL  -> Supabase Transaction Pooler (port 6543) -- used at runtime
+  // DIRECT_URL    -> Supabase Direct Connection (port 5432)  -- used for migrations
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  ADMINISTRATOR
+  RESIDENT
+  BOARD_MEMBER
+  SECURITY_GUARD
+}
+
+enum UnitResidentRole {
+  OWNER
+  RENTER
+}
+
+enum ModuleSlug {
+  AUTH
+  COMMUNICATIONS
+  RESERVATIONS
+  ASSEMBLY
+  FINANCIAL
+  DOCUMENT_LIBRARY
+  MAINTENANCE
+  VISITOR_AUTH
+  ONBOARDING
+}
+
+enum SubscriptionTier {
+  ESSENTIAL
+  BASIC
+  STANDARD
+  COMPLETE
+}
+
+model User {
+  id             String    @id @default(uuid()) @db.Uuid
+  supabaseAuthId String    @unique @map("supabase_auth_id") @db.Uuid
+  name           String
+  email          String    @unique
+  phone          String?
+  consentGivenAt DateTime? @map("consent_given_at")
+  consentVersion String?   @map("consent_version")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  unitResidents         UnitResident[]
+  administeredConjuntos Conjunto[]     @relation("ConjuntoAdministrator")
+
+  @@map("users")
+}
+
+model Conjunto {
+  id               String           @id @default(uuid()) @db.Uuid
+  name             String
+  address          String
+  city             String
+  totalUnits       Int              @map("total_units")
+  administratorId  String           @map("administrator_id") @db.Uuid
+  subscriptionTier SubscriptionTier @default(ESSENTIAL) @map("subscription_tier")
+  trialEndsAt      DateTime?        @map("trial_ends_at")
+  isActive         Boolean          @default(true) @map("is_active")
+
+  // WhatsApp Business API -- per-conjunto, Meta Cloud API direct (no third-party BSP)
+  // SECURITY REVIEW NEEDED: whatsappAccessToken must be encrypted at rest
+  wabaId              String? @map("waba_id")
+  phoneNumberId       String? @map("phone_number_id")
+  whatsappAccessToken String? @map("whatsapp_access_token")
+
+  // Post-MVP: AI classifier to validate messages fall under Meta utility category
+  aiMessageValidationEnabled Boolean @default(false) @map("ai_message_validation_enabled")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  admin   User             @relation("ConjuntoAdministrator", fields: [administratorId], references: [id])
+  units   Unit[]
+  modules ConjuntoModule[]
+
+  @@map("conjuntos")
+}
+
+model ConjuntoModule {
+  id         String     @id @default(uuid()) @db.Uuid
+  conjuntoId String     @map("conjunto_id") @db.Uuid
+  moduleSlug ModuleSlug @map("module_slug")
+  enabledAt  DateTime   @default(now()) @map("enabled_at")
+
+  conjunto Conjunto @relation(fields: [conjuntoId], references: [id], onDelete: Cascade)
+
+  @@unique([conjuntoId, moduleSlug])
+  @@map("conjunto_modules")
+}
+
+model Unit {
+  id          String   @id @default(uuid()) @db.Uuid
+  conjuntoId  String   @map("conjunto_id") @db.Uuid
+  unitNumber  String   @map("unit_number")
+  floor       String?
+  tower       String?
+  coeficiente Decimal  @db.Decimal(10, 6)
+  type        String   @default("residential")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  conjunto  Conjunto       @relation(fields: [conjuntoId], references: [id], onDelete: Cascade)
+  residents UnitResident[]
+
+  @@unique([conjuntoId, unitNumber])
+  @@map("units")
+}
+
+model UnitResident {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  unitId    String           @map("unit_id") @db.Uuid
+  role      UnitResidentRole
+  isPrimary Boolean          @default(false) @map("is_primary")
+  joinedAt  DateTime         @default(now()) @map("joined_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, unitId])
+  @@map("unit_residents")
+}
